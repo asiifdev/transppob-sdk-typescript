@@ -1,0 +1,231 @@
+import { ApiError, UnexpectedResponseError } from "./errors.js";
+import type {
+  ApiErrorBody,
+  Balance,
+  CatalogChanges,
+  CatalogTree,
+  CategoryList,
+  CreateOrderInput,
+  CreateQuoteInput,
+  CreateTopupInput,
+  CreateTransactionInput,
+  CreateWebhookEndpointInput,
+  DailySummary,
+  ListMeta,
+  MovementList,
+  NodeList,
+  Order,
+  Product,
+  ProductList,
+  Quote,
+  ResolveRequest,
+  ResolveResult,
+  Topup,
+  TopupReport,
+  Transaction,
+  TransactionReport,
+  UpdateWebhookEndpointInput,
+  ValidationInput,
+  ValidationResult,
+  WebhookAttempt,
+  WebhookDelivery,
+  WebhookEndpoint,
+  WebhookEndpointCreated,
+  WebhookSecretRotation,
+  WebhookTestEvent,
+} from "./types.js";
+
+export type ClientOptions = {
+  /** Baku: "https://ppob.asiifdev.com/v1". Ganti untuk sandbox lokal/pengujian. */
+  baseUrl?: string;
+  /** Untuk pengujian: ganti implementasi fetch (mis. mock). Baku: fetch global. */
+  fetchImpl?: typeof fetch;
+  /** Batas waktu per permintaan dalam milidetik. Baku: 30000 (30 dtk). */
+  timeoutMs?: number;
+};
+
+const DEFAULT_BASE_URL = "https://ppob.asiifdev.com/v1";
+const DEFAULT_TIMEOUT_MS = 30_000;
+
+type Query = Record<string, string | number | boolean | undefined>;
+
+function toQuery(params?: Query): string {
+  if (!params) return "";
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) q.set(k, String(v));
+  }
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+type RequestOpts = {
+  query?: Query;
+  body?: unknown;
+  /** Header `Idempotency-Key`, wajib di beberapa endpoint (lihat masing-masing metode). */
+  idempotencyKey?: string;
+  /** Header `If-None-Match`, untuk endpoint katalog yang mendukung cache ETag. */
+  ifNoneMatch?: string;
+};
+
+type ReportParams = { from?: string; to?: string; format?: "json" | "csv"; status?: string; category?: string; product?: string; limit?: number; cursor?: string };
+
+/** Client resmi TransPPOB API. Satu kunci API = satu environment (sandbox atau live), ditentukan prefix kunci. */
+export class TransPPOBClient {
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+  private readonly timeoutMs: number;
+
+  constructor(apiKey: string, options: ClientOptions = {}) {
+    if (!apiKey) throw new Error("TransPPOBClient: apiKey wajib diisi");
+    this.apiKey = apiKey;
+    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "");
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  }
+
+  private async request<T>(method: string, path: string, opts: RequestOpts = {}): Promise<T> {
+    const url = `${this.baseUrl}${path}${toQuery(opts.query)}`;
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.apiKey}` };
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
+    if (opts.ifNoneMatch) headers["If-None-Match"] = opts.ifNoneMatch;
+
+    const res = await this.fetchImpl(url, {
+      method,
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    // 304 (ETag katalog cocok) tak punya badan untuk diuraikan — pemanggil memakai salinan tersimpannya.
+    if (res.status === 204 || res.status === 304) return undefined as T;
+
+    const contentType = res.headers.get("content-type") ?? "";
+    const text = await res.text();
+
+    if (contentType.includes("text/csv")) {
+      if (!res.ok) throw new UnexpectedResponseError(res.status, text);
+      return text as unknown as T;
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = text ? JSON.parse(text) : undefined;
+    } catch {
+      throw new UnexpectedResponseError(res.status, text);
+    }
+
+    if (!res.ok) {
+      if (isApiErrorBody(parsed)) throw new ApiError(res.status, parsed);
+      throw new UnexpectedResponseError(res.status, text);
+    }
+    return parsed as T;
+  }
+
+  readonly catalog = {
+    /** `GET /catalog` (alias `/catalog/tree`) — seluruh pohon katalog 5 level dengan harga jual merchant. */
+    getRoot: (params?: { category?: string; depth?: number }, ifNoneMatch?: string): Promise<CatalogTree> =>
+      this.request("GET", "/catalog", { query: params, ifNoneMatch }),
+    getTree: (params?: { category?: string; depth?: number }, ifNoneMatch?: string): Promise<CatalogTree> =>
+      this.request("GET", "/catalog/tree", { query: params, ifNoneMatch }),
+    listCategories: (): Promise<CategoryList> => this.request("GET", "/catalog/categories"),
+    listGroups: (category: string, params?: { q?: string; limit?: number; cursor?: string }): Promise<NodeList> =>
+      this.request("GET", `/catalog/categories/${encodeURIComponent(category)}/groups`, { query: params }),
+    listProviders: (category: string, params?: { group?: string; q?: string; limit?: number; cursor?: string }): Promise<NodeList> =>
+      this.request("GET", `/catalog/categories/${encodeURIComponent(category)}/providers`, { query: params }),
+    listVariants: (providerId: string, params?: { q?: string; limit?: number; cursor?: string }): Promise<NodeList> =>
+      this.request("GET", `/catalog/providers/${encodeURIComponent(providerId)}/variants`, { query: params }),
+    listVariantProducts: (
+      variantId: string,
+      params?: { available?: boolean; q?: string; sort?: string; limit?: number; cursor?: string },
+    ): Promise<ProductList> => this.request("GET", `/catalog/variants/${encodeURIComponent(variantId)}/products`, { query: params }),
+    /** `GET /catalog/products?q=...` — cara mencari `product_code` untuk dipakai di orders.create. */
+    searchProducts: (
+      q: string,
+      params?: { category?: string; group?: string; provider?: string; variant?: string; available?: boolean; facets?: boolean; sort?: string; limit?: number; cursor?: string },
+    ): Promise<ProductList> => this.request("GET", "/catalog/products", { query: { q, ...params } }),
+    getProduct: (code: string): Promise<{ data: Product; meta?: ListMeta }> => this.request("GET", `/catalog/products/${encodeURIComponent(code)}`),
+    /** Mendeteksi provider dari nomor pelanggan (mis. prefiks nomor telepon) pada satu kategori. */
+    resolve: (params: ResolveRequest): Promise<ResolveResult> => this.request("GET", "/catalog/resolve", { query: params as Query }),
+    resolvePost: (input: ResolveRequest): Promise<ResolveResult> => this.request("POST", "/catalog/resolve", { body: input }),
+    listChanges: (sinceVersion: number, params?: { limit?: number; cursor?: string }): Promise<CatalogChanges> =>
+      this.request("GET", "/catalog/changes", { query: { since_version: sinceVersion, ...params } }),
+  };
+
+  readonly quotes = {
+    /** Cek tagihan pascabayar; harga dikunci sampai `expires_at`. Wajib `idempotencyKey`. */
+    create: (input: CreateQuoteInput, idempotencyKey: string): Promise<{ data: Quote }> => this.request("POST", "/quotes", { body: input, idempotencyKey }),
+    get: (id: string): Promise<{ data: Quote }> => this.request("GET", `/quotes/${encodeURIComponent(id)}`),
+  };
+
+  readonly validations = {
+    /** Cek nama pelanggan (mis. PLN) sebelum membeli. Tidak mengunci harga, tanpa Idempotency-Key. */
+    create: (input: ValidationInput): Promise<{ data: ValidationResult }> => this.request("POST", "/validations", { body: input }),
+  };
+
+  /** `POST /orders` lalu `GET /orders/{id}` dan `POST /orders/{id}/confirm` — satu bentuk untuk prabayar & pascabayar. */
+  readonly orders = {
+    create: (input: CreateOrderInput): Promise<{ data: Order }> => this.request("POST", "/orders", { body: input }),
+    get: (id: string): Promise<{ data: Order }> => this.request("GET", `/orders/${encodeURIComponent(id)}`),
+    confirm: (id: string): Promise<{ data: Order }> => this.request("POST", `/orders/${encodeURIComponent(id)}/confirm`),
+  };
+
+  readonly transactions = {
+    /** Kontrol penuh: isi salah satu dari {product_code,customer_inputs} atau {quote_id}. Kebanyakan integrasi cukup pakai `orders`. */
+    create: (input: CreateTransactionInput, idempotencyKey?: string): Promise<{ data: Transaction }> =>
+      this.request("POST", "/transactions", { body: input, idempotencyKey }),
+    list: (
+      params?: { status?: string; reference?: string; from?: string; to?: string; limit?: number; cursor?: string },
+    ): Promise<{ data: Transaction[]; meta?: ListMeta }> => this.request("GET", "/transactions", { query: params }),
+    get: (id: string): Promise<{ data: Transaction }> => this.request("GET", `/transactions/${encodeURIComponent(id)}`),
+  };
+
+  readonly balance = {
+    get: (): Promise<{ data: Balance }> => this.request("GET", "/balance"),
+    listMovements: (params?: { limit?: number; cursor?: string }): Promise<MovementList> => this.request("GET", "/balance/movements", { query: params }),
+  };
+
+  readonly reports = {
+    /** `format: "csv"` mengembalikan string CSV mentah, bukan objek. */
+    transactions: (params?: ReportParams): Promise<TransactionReport | string> => this.request("GET", "/reports/transactions", { query: params }),
+    topups: (params?: ReportParams): Promise<TopupReport | string> => this.request("GET", "/reports/topups", { query: params }),
+    dailySummary: (params?: Omit<ReportParams, "status" | "category" | "product">): Promise<DailySummary | string> =>
+      this.request("GET", "/reports/summary", { query: params }),
+  };
+
+  readonly topups = {
+    create: (input: CreateTopupInput, idempotencyKey: string): Promise<{ data: Topup }> => this.request("POST", "/topups", { body: input, idempotencyKey }),
+    list: (params?: { status?: string; limit?: number; cursor?: string }): Promise<{ data: Topup[]; next_cursor?: string | null }> =>
+      this.request("GET", "/topups", { query: params }),
+    get: (id: string): Promise<{ data: Topup }> => this.request("GET", `/topups/${encodeURIComponent(id)}`),
+    reportPayment: (id: string): Promise<{ data: Topup }> => this.request("POST", `/topups/${encodeURIComponent(id)}/payment-report`),
+  };
+
+  readonly webhookEndpoints = {
+    list: (): Promise<{ data: WebhookEndpoint[] }> => this.request("GET", "/webhook-endpoints"),
+    /** Secret hanya tampil pada respons pertama (201) — simpan segera, tak bisa dilihat ulang. Wajib `idempotencyKey`. */
+    create: (input: CreateWebhookEndpointInput, idempotencyKey: string): Promise<{ data: WebhookEndpoint | WebhookEndpointCreated }> =>
+      this.request("POST", "/webhook-endpoints", { body: input, idempotencyKey }),
+    get: (id: string): Promise<{ data: WebhookEndpoint }> => this.request("GET", `/webhook-endpoints/${encodeURIComponent(id)}`),
+    update: (id: string, input: UpdateWebhookEndpointInput): Promise<{ data: WebhookEndpoint }> =>
+      this.request("PATCH", `/webhook-endpoints/${encodeURIComponent(id)}`, { body: input }),
+    delete: (id: string): Promise<void> => this.request("DELETE", `/webhook-endpoints/${encodeURIComponent(id)}`),
+    /** Secret baru hanya tampil sekali; secret lama tetap berlaku 24 jam. Wajib `idempotencyKey`. */
+    rotateSecret: (id: string, idempotencyKey: string): Promise<{ data: WebhookSecretRotation }> =>
+      this.request("POST", `/webhook-endpoints/${encodeURIComponent(id)}/rotate-secret`, { idempotencyKey }),
+    test: (id: string, idempotencyKey: string): Promise<{ data: WebhookTestEvent }> =>
+      this.request("POST", `/webhook-endpoints/${encodeURIComponent(id)}/test`, { idempotencyKey }),
+  };
+
+  readonly webhookDeliveries = {
+    list: (params?: { limit?: number }): Promise<{ data: WebhookDelivery[] }> => this.request("GET", "/webhook-deliveries", { query: params }),
+    listAttempts: (id: string): Promise<{ data: WebhookAttempt[] }> => this.request("GET", `/webhook-deliveries/${encodeURIComponent(id)}/attempts`),
+    resend: (id: string): Promise<{ data: { id: string; status: "pending" } }> => this.request("POST", `/webhook-deliveries/${encodeURIComponent(id)}/resend`),
+  };
+}
+
+function isApiErrorBody(v: unknown): v is ApiErrorBody {
+  return typeof v === "object" && v !== null && "error" in v && typeof (v as ApiErrorBody).error?.code === "string";
+}

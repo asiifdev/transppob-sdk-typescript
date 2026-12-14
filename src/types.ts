@@ -1,0 +1,391 @@
+// Tipe yang dipakai SDK ini, sejalan dengan openapi/openapi.yaml (sumber kebenaran kontrak).
+// Mencakup permukaan kontrak publik secara penuh; bidang baru di kontrak tidak memutus ini (lihat ApiErrorBody).
+
+export type Money = { amount: number; currency: "IDR" };
+
+export type ListMeta = {
+  request_id?: string;
+  next_cursor?: string | null;
+  catalog_version?: number;
+  as_of?: string;
+  max_age_seconds?: number;
+  facets?: Record<string, unknown>;
+};
+
+export type Icon = { url: string; kind: "svg" | "png" | "webp" | "initials"; fallback: string };
+
+export type NodeKind = "category" | "group" | "provider" | "variant";
+
+export type Node = {
+  id: string;
+  kind: NodeKind;
+  slug: string;
+  name: string;
+  is_implicit: boolean;
+  icon: Icon;
+  available: boolean;
+  next_level: "groups" | "providers" | "variants" | "products";
+  children_href?: string;
+  path: Array<{ kind?: string; slug?: string; is_implicit?: boolean }>;
+};
+
+export type Category = Node & {
+  flow: "direct_topup" | "validate_then_topup" | "inquiry_pay" | "voucher_delivery";
+  payment_type: "prepaid" | "postpaid";
+  levels?: Record<string, "required" | "optional" | "implicit">;
+  auto_detect?: string | null;
+  input_schema: Record<string, unknown>;
+  result_fields?: string[];
+};
+
+export type Product = {
+  code: string;
+  name: string;
+  kind: "product";
+  denomination?: number | null;
+  price: Money;
+  available: boolean;
+  unavailable_reason?: "cut_off" | "out_of_stock" | "temporarily_unavailable" | "disabled" | null;
+  cut_off?: { start: string; end: string; tz: string } | null;
+  flow: string;
+  payment_type: string;
+  input_schema: Record<string, unknown>;
+  icon: Icon;
+  path: Array<Record<string, unknown>>;
+};
+
+/** Node grup/provider/varian (dengan children) atau produk (daun). */
+export type TreeNode = (Node & { children?: TreeNode[] }) | Product;
+
+export type CatalogTreeEntry = Category & { children?: TreeNode[] };
+
+export type CatalogTree = { data: CatalogTreeEntry[]; meta?: ListMeta };
+
+export type NodeList = { data: Node[]; meta?: ListMeta };
+export type CategoryList = { data: Category[]; meta?: ListMeta };
+export type ProductList = { data: Product[]; meta?: ListMeta };
+
+export type ResolveRequest = {
+  category: string;
+  provider?: string;
+  variant?: string;
+  denomination?: number;
+  customer_no?: string;
+  code?: string;
+  q?: string;
+};
+
+export type ResolveResult = {
+  data?: {
+    category?: string;
+    detection: { method: "filter" | "msisdn_prefix"; status: "matched" | "no_match" | "unavailable"; note?: string };
+    candidates: Array<{ provider: Node; confidence: number; variants: Node[]; products: Product[] }>;
+  };
+  meta?: ListMeta;
+};
+
+export type CatalogChangeKind =
+  | "product.created"
+  | "product.updated"
+  | "product.price_changed"
+  | "product.availability_changed"
+  | "product.removed"
+  | "catalog.node_changed";
+
+export type CatalogChange = {
+  change_id: string;
+  kind: CatalogChangeKind;
+  product_code: string;
+  path?: string[];
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  product?: Product;
+  effective_at?: string;
+};
+
+export type CatalogChanges = {
+  data?: { from_version: number; to_version: number; changes: CatalogChange[]; more: boolean };
+};
+
+export type QuoteStatus = "active" | "used" | "expired";
+
+export type CreateQuoteInput = { product_code: string; customer_inputs: Record<string, unknown> };
+
+export type Quote = {
+  quote_id: string;
+  product_code: string;
+  customer_inputs?: Record<string, unknown>;
+  customer_name?: string | null;
+  period?: string | null;
+  total_price: Money;
+  bill_details?: Record<string, unknown>;
+  status: QuoteStatus;
+  expires_at: string;
+  created_at: string;
+};
+
+export type ValidationInput = { product_code: string; customer_inputs: Record<string, unknown> };
+
+export type ValidationResult = {
+  valid: boolean;
+  customer_name?: string;
+  meter_no?: string;
+  subscriber_id?: string;
+  power?: string;
+};
+
+export type OrderStatus = "pending" | "need_action" | "success" | "failed";
+
+export type OrderAction = {
+  type: "confirm_payment";
+  customer_name: string | null;
+  period: string | null;
+  amount: Money;
+  expires_at: string;
+};
+
+export type Order = {
+  id: string;
+  status: OrderStatus;
+  product_code: string;
+  customer_inputs?: Record<string, unknown>;
+  reference: string;
+  action?: OrderAction;
+  price?: Money;
+  result?: Record<string, unknown> | null;
+  failure?: { code: string; message: string } | null;
+  created_at: string;
+  updated_at?: string;
+};
+
+export type CreateOrderInput = {
+  reference: string;
+  product_code: string;
+  customer_inputs: Record<string, unknown>;
+  max_price?: number;
+};
+
+export type TransactionStatus =
+  | "created"
+  | "processing"
+  | "success"
+  | "failed"
+  | "pending_verification"
+  | "reversed"
+  | "rejected";
+
+export type Transaction = {
+  id: string;
+  status: TransactionStatus;
+  product_code: string;
+  reference: string | null;
+  customer_inputs?: Record<string, unknown>;
+  price: Money;
+  result?: Record<string, unknown> | null;
+  failure?: { code: string; message: string } | null;
+  version?: number;
+  created_at: string;
+  updated_at?: string;
+};
+
+/** Salah satu dari {product_code, customer_inputs} atau {quote_id} wajib diisi (oneOf di kontrak). */
+export type CreateTransactionInput = {
+  product_code?: string;
+  quote_id?: string;
+  customer_inputs?: Record<string, unknown>;
+  reference?: string;
+  expected_price?: Money;
+  max_price?: Money;
+};
+
+export type Balance = { available: Money; held: Money; total: Money };
+
+export type MovementType = "topup" | "topup_fee" | "hold" | "purchase" | "refund" | "adjustment";
+
+export type Movement = {
+  occurred_at: string;
+  occurred_at_wib: string;
+  type: MovementType;
+  type_label: string;
+  description: string;
+  amount_in: Money;
+  amount_out: Money;
+  balance_after: Money;
+  held_change: number;
+  held_after: Money;
+  transaction_id?: string | null;
+  topup_id?: string | null;
+  reference?: string | null;
+};
+
+export type MovementList = { data: Movement[]; meta?: ListMeta };
+
+export type ReportGroup = { count: number; total_price: Money };
+
+export type TransactionReportRow = {
+  id: string;
+  occurred_at: string;
+  occurred_at_wib?: string;
+  created_at: string;
+  created_at_wib?: string;
+  status: TransactionStatus;
+  status_label?: string;
+  category?: string | null;
+  category_name?: string | null;
+  product_code: string;
+  product_name?: string | null;
+  customer_no?: string;
+  reference: string | null;
+  price: Money;
+  serial_number?: string | null;
+  failure_code?: string | null;
+  failure_message?: string | null;
+};
+
+export type TransactionReport = {
+  data: TransactionReportRow[];
+  summary?: { count: number; total_price: Money; success: ReportGroup; reversed: ReportGroup; failed: ReportGroup; pending: ReportGroup };
+  meta?: ListMeta;
+};
+
+export type TopupReportRow = {
+  id: string;
+  status: string;
+  status_label?: string;
+  method: string;
+  method_label?: string;
+  created_at: string;
+  credited_at?: string | null;
+  effective_at: string;
+  effective_at_wib?: string;
+  amount_requested: Money;
+  unique_code: number;
+  amount_payable: Money;
+  fee: Money;
+  amount_credited: Money;
+};
+
+export type TopupReport = {
+  data: TopupReportRow[];
+  summary?: {
+    count: number;
+    pending_count: number;
+    expired_count: number;
+    rejected_count: number;
+    credited: { count: number; amount_paid: Money; fee: Money; amount_credited: Money };
+  };
+  meta?: ListMeta;
+};
+
+export type DailySummaryRow = {
+  date: string;
+  opening_balance: Money;
+  net_change: number;
+  held_net_change: number;
+  closing_balance: Money;
+  transactions?: { count: number; total_price: Money; success_count: number; success_total: Money; failed_count: number; pending_count: number; reversed_count: number };
+  topups?: { credited_count: number; amount_paid: Money; fee: Money; amount_credited: Money };
+};
+
+export type DailySummary = { data: DailySummaryRow[]; meta?: ListMeta };
+
+export type TopupMethod = "qris_dynamic" | "bank_transfer";
+export type TopupBank = "bsi" | "bca" | "seabank";
+export type TopupStatus = "pending" | "awaiting_verification" | "credited" | "expired" | "rejected";
+
+export type CreateTopupInput = {
+  amount: number;
+  method: TopupMethod;
+  bank?: TopupBank;
+};
+
+export type Topup = {
+  id: string;
+  status: TopupStatus;
+  method: TopupMethod;
+  amount_requested: number;
+  unique_code: number;
+  amount_payable: number;
+  fee: number;
+  amount_credited: number;
+  expires_at: string;
+  created_at: string;
+  qr_payload?: string;
+  pay_to?: Record<string, unknown>;
+};
+
+export type WebhookEndpointStatus = "active" | "disabled";
+
+export type WebhookEndpoint = {
+  id: string;
+  url: string;
+  event_types: string[];
+  status: WebhookEndpointStatus;
+  consecutive_failures: number;
+  created_at: string;
+};
+
+export type WebhookEndpointCreated = WebhookEndpoint & { secret: string };
+
+export type CreateWebhookEndpointInput = { url: string; event_types?: string[] };
+
+export type UpdateWebhookEndpointInput = { url?: string; status?: WebhookEndpointStatus };
+
+export type WebhookSecretRotation = { id: string; secret?: string; previous_secret_expires_at: string };
+
+export type WebhookTestEvent = { event_id: string; delivery_ids: string[] };
+
+export type WebhookDeliveryStatus = "pending" | "sending" | "delivered" | "dead";
+
+export type WebhookDelivery = {
+  id: string;
+  event_id: string;
+  event_type: string;
+  endpoint_id: string;
+  status: WebhookDeliveryStatus;
+  attempts: number;
+  next_attempt_at: string;
+  last_status_code?: number | null;
+  last_error_class?: string | null;
+  created_at: string;
+};
+
+export type WebhookAttempt = {
+  attempt_no: number;
+  started_at: string;
+  duration_ms: number;
+  status_code?: number | null;
+  outcome: string;
+  error_class?: string | null;
+};
+
+/** Isi event `transaction.*` yang dikirim ke endpoint webhook Anda (lihat openapi.yaml `webhooks.transactionUpdated`). */
+export type TransactionEvent = {
+  id: string;
+  type: "transaction.processing" | "transaction.success" | "transaction.failed" | "transaction.pending_verification" | "transaction.reversed";
+  created_at: string;
+  environment: string;
+  data: { data: Transaction };
+};
+
+/** Isi event `catalog.changed` yang dikirim ke endpoint webhook Anda. */
+export type CatalogChangedEvent = {
+  id: string;
+  type: "catalog.changed";
+  created_at: string;
+  environment: "test" | "live";
+  catalog_version: number;
+  previous_version: number;
+  data: { summary?: Record<string, number>; changes: CatalogChange[]; more: boolean; changes_href?: string };
+};
+
+/** Bentuk badan galat API, sesuai skema Error di openapi.yaml. */
+export type ApiErrorBody = {
+  error: {
+    code: string;
+    message: string;
+    request_id: string;
+    details?: unknown[];
+    doc_url?: string;
+  };
+};

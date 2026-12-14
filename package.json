@@ -1,0 +1,31 @@
+{
+  "name": "@transppob/sdk",
+  "version": "0.1.2",
+  "description": "SDK TypeScript resmi untuk TransPPOB API (katalog, pesanan, transaksi, saldo, top-up, webhook).",
+  "license": "MIT",
+  "homepage": "https://github.com/asiifdev/transppob-sdk-typescript#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/asiifdev/transppob-sdk-typescript.git" },
+  "bugs": { "url": "https://github.com/asiifdev/transppob-sdk-typescript/issues" },
+  "author": "Asiifdev Digital Agency",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}
