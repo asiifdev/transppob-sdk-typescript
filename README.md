@@ -1,13 +1,25 @@
+<p align="center">
+  <img src="https://ppob.asiifdev.com/brand/transppob-wordmark.svg" alt="TransPPOB" height="40">
+</p>
+
+<p align="center">
+  <a href="https://ppob.asiifdev.com">Website</a> ·
+  <a href="https://ppob.asiifdev.com/docs">Dokumentasi API</a> ·
+  <a href="https://www.npmjs.com/package/@transppob/sdk">npm</a>
+</p>
+
 # @transppob/sdk
 
-SDK TypeScript resmi untuk TransPPOB API — dokumentasi API lengkap di https://ppob.asiifdev.com/docs, spesifikasi mentah di https://ppob.asiifdev.com/openapi.yaml. Itulah sumber kebenaran; SDK ini diturunkan darinya.
+**TransPPOB** adalah platform API PPOB (Payment Point Online Bank) multi-tenant: satu API yang konsisten, aman
+standar perbankan, dan terdokumentasi untuk pulsa, paket data, listrik PLN, e-wallet, voucher game, dan
+tagihan lainnya — dipakai merchant untuk membangun produk top-up/pembayaran mereka sendiri di atasnya.
+Dokumentasi API lengkap di https://ppob.asiifdev.com/docs (spesifikasi mentah: https://ppob.asiifdev.com/openapi.yaml)
+— itulah sumber kebenaran; SDK ini diturunkan darinya. Akses production saat ini lewat kemitraan/undangan.
 
-Mencakup seluruh permukaan kontrak publik: katalog (termasuk pohon lengkap, resolve, perubahan katalog), cek
-tagihan (quotes/validations), pesanan (`/orders`, cara yang disarankan untuk mulai), transaksi lanjutan, saldo,
-laporan (termasuk CSV), top-up, dan manajemen webhook endpoint + verifikasi tanda tangan.
-
-Terpisah dari `web/` (workspace internal admin/panel/situs) secara sengaja: ini kode publik yang didistribusikan
-ke merchant, bukan bagian dari aplikasi internal.
+Ini adalah SDK TypeScript resmi untuk API tersebut. Mencakup seluruh permukaan kontrak publik: katalog
+(termasuk pohon lengkap, resolve, perubahan katalog), cek tagihan (quotes/validations), pesanan (`/orders`,
+cara yang disarankan untuk mulai), transaksi lanjutan, saldo, laporan (termasuk CSV), top-up, dan manajemen
+webhook endpoint + verifikasi tanda tangan.
 
 ## Pasang
 
@@ -28,10 +40,11 @@ const client = new TransPPOBClient(process.env.TRANSPPOB_API_KEY!);
 
 `apiKey` wajib diisi (lempar error kalau kosong). Jangan commit API key ke git — selalu dari env var/secret manager.
 
-> **Catatan bentuk respons:** hampir semua method mengembalikan amplop `{ data: ..., meta?: ... }` persis
-> seperti badan JSON dari API (lihat kontrak di https://ppob.asiifdev.com/docs) — jadi selalu ambil lewat `.data`,
-> seperti pada setiap contoh di bawah. Perkecualian: `catalog.getRoot`/`getTree` (304 → `undefined`),
-> `webhookEndpoints.delete` (204 → `void`), dan `reports.*` (bisa berupa string CSV mentah, lihat §5).
+> **Catatan bentuk respons:** hampir semua method mengembalikan objek `{ data: ..., meta?: ... }` — persis
+> badan JSON yang dibalas API (lihat kontrak di https://ppob.asiifdev.com/docs), dengan isi sebenarnya ada di
+> field `data`-nya — jadi selalu ambil lewat `.data`, seperti pada setiap contoh di bawah. Perkecualian:
+> `catalog.getRoot`/`getTree` (304 → `undefined`), `webhookEndpoints.delete` (204 → `void`), dan `reports.*`
+> (bisa berupa string CSV mentah, lihat §5).
 
 ### 2. Lihat katalog produk
 
