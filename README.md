@@ -1,6 +1,6 @@
 # @transppob/sdk
 
-SDK TypeScript resmi untuk TransPPOB API (lihat `openapi/openapi.yaml` — kontrak ini adalah sumber kebenaran; SDK diturunkan darinya).
+SDK TypeScript resmi untuk TransPPOB API — dokumentasi API lengkap di https://ppob.asiifdev.com/docs, spesifikasi mentah di https://ppob.asiifdev.com/openapi.yaml. Itulah sumber kebenaran; SDK ini diturunkan darinya.
 
 Mencakup seluruh permukaan kontrak publik: katalog (termasuk pohon lengkap, resolve, perubahan katalog), cek
 tagihan (quotes/validations), pesanan (`/orders`, cara yang disarankan untuk mulai), transaksi lanjutan, saldo,
@@ -29,7 +29,7 @@ const client = new TransPPOBClient(process.env.TRANSPPOB_API_KEY!);
 `apiKey` wajib diisi (lempar error kalau kosong). Jangan commit API key ke git — selalu dari env var/secret manager.
 
 > **Catatan bentuk respons:** hampir semua method mengembalikan amplop `{ data: ..., meta?: ... }` persis
-> seperti badan JSON dari API (lihat kontrak di `openapi/openapi.yaml`) — jadi selalu ambil lewat `.data`,
+> seperti badan JSON dari API (lihat kontrak di https://ppob.asiifdev.com/docs) — jadi selalu ambil lewat `.data`,
 > seperti pada setiap contoh di bawah. Perkecualian: `catalog.getRoot`/`getTree` (304 → `undefined`),
 > `webhookEndpoints.delete` (204 → `void`), dan `reports.*` (bisa berupa string CSV mentah, lihat §5).
 
@@ -181,7 +181,7 @@ try {
 ### Referensi lengkap
 
 Semua tipe (`Order`, `Transaction`, `CreateOrderInput`, dst.) diekspor dari paket ini dan cocok 1:1 dengan
-skema di `openapi/openapi.yaml` pada repo utama — pakai autocomplete editor Anda untuk melihat field yang
+skema pada https://ppob.asiifdev.com/openapi.yaml — pakai autocomplete editor Anda untuk melihat field yang
 tersedia, atau baca kontraknya langsung untuk deskripsi tiap field.
 
 ## Kembangkan
