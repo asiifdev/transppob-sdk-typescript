@@ -153,4 +153,46 @@ describe("TransPPOBClient", () => {
 
     await expect(client.reports.transactions({ format: "csv" })).rejects.toBeInstanceOf(UnexpectedResponseError);
   });
+
+  it("offers.list, offers.get, dan helper modular membangun URL/query/ETag dengan benar (positif)", async () => {
+    const fetchImpl = mockFetch(200, { data: [], meta: { catalog_version: 1 } });
+    const client = new TransPPOBClient("sk_test_abc", { fetchImpl, baseUrl: "https://example.test/v1" });
+
+    await client.offers.list({ q: "flash", category: "data", min_price: 10000, limit: 20 });
+    await client.offers.get("TSEL/10K");
+    await client.offers.pulsa({ brand: "telkomsel" });
+    await client.offers.data({ min_quota_mb: 2000, network_gen: "4g", zone: "jabodetabek" });
+    await client.offers.voiceSms({ brand: "telkomsel" });
+    await client.offers.games({ brand: "mobile-legends", currency: "diamond", server_region: "brazil", item_kind: "currency" });
+    await client.offers.giftVouchers({ brand: "steam" });
+    await client.offers.tv({ brand: "k-vision" });
+    await client.offers.bills({ q: "pln" });
+    await client.offers.checks({ brand: "pln" });
+
+    const calls = (fetchImpl as any).mock.calls.map((c: any[]) => c[0]);
+    expect(calls).toEqual([
+      "https://example.test/v1/offers?q=flash&category=data&min_price=10000&limit=20",
+      "https://example.test/v1/offers/TSEL%2F10K",
+      "https://example.test/v1/pulsa/offers?brand=telkomsel",
+      "https://example.test/v1/data/offers?min_quota_mb=2000&network_gen=4g&zone=jabodetabek",
+      "https://example.test/v1/voice-sms/offers?brand=telkomsel",
+      "https://example.test/v1/games/offers?brand=mobile-legends&currency=diamond&server_region=brazil&item_kind=currency",
+      "https://example.test/v1/gift-vouchers/offers?brand=steam",
+      "https://example.test/v1/tv/offers?brand=k-vision",
+      "https://example.test/v1/bills/offers?q=pln",
+      "https://example.test/v1/checks/offers?brand=pln",
+    ]);
+  });
+
+  it("offers.get melempar ApiError not_found dan mendukung 304 If-None-Match (negatif & cache)", async () => {
+    const fetchNotFound = mockFetch(404, { error: { code: "not_found", message: "Penawaran tidak ditemukan.", request_id: "req_404" } });
+    const c1 = new TransPPOBClient("sk_test_abc", { fetchImpl: fetchNotFound });
+    await expect(c1.offers.get("TIDAK-ADA")).rejects.toMatchObject({ name: "ApiError", status: 404, code: "not_found" });
+
+    const fetch304 = vi.fn(async () => new Response(null, { status: 304 })) as unknown as typeof fetch;
+    const c2 = new TransPPOBClient("sk_test_abc", { fetchImpl: fetch304 });
+    await expect(c2.offers.data(undefined, '"etag-1"')).resolves.toBeUndefined();
+    const [, init] = (fetch304 as any).mock.calls[0];
+    expect(init.headers["If-None-Match"]).toBe('"etag-1"');
+  });
 });

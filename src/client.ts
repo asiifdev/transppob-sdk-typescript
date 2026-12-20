@@ -5,15 +5,21 @@ import type {
   CatalogChanges,
   CatalogTree,
   CategoryList,
+  CategoryOfferListParams,
   CreateOrderInput,
   CreateQuoteInput,
   CreateTopupInput,
   CreateTransactionInput,
   CreateWebhookEndpointInput,
   DailySummary,
+  DataOfferListParams,
+  GameOfferListParams,
   ListMeta,
   MovementList,
   NodeList,
+  Offer,
+  OfferList,
+  OfferListParams,
   Order,
   Product,
   ProductList,
@@ -152,6 +158,30 @@ export class TransPPOBClient {
     resolvePost: (input: ResolveRequest): Promise<ResolveResult> => this.request("POST", "/catalog/resolve", { body: input }),
     listChanges: (sinceVersion: number, params?: { limit?: number; cursor?: string }): Promise<CatalogChanges> =>
       this.request("GET", "/catalog/changes", { query: { since_version: sinceVersion, ...params } }),
+  };
+
+  /** Penawaran katalog terstruktur Tahap 4 (inti bersama + endpoint modular per kategori). */
+  readonly offers = {
+    list: (params?: OfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/offers", { query: params as Query, ifNoneMatch }),
+    get: (code: string, ifNoneMatch?: string): Promise<{ data: Offer; meta?: ListMeta }> =>
+      this.request("GET", `/offers/${encodeURIComponent(code)}`, { ifNoneMatch }),
+    pulsa: (params?: CategoryOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/pulsa/offers", { query: params as Query, ifNoneMatch }),
+    data: (params?: DataOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/data/offers", { query: params as Query, ifNoneMatch }),
+    voiceSms: (params?: CategoryOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/voice-sms/offers", { query: params as Query, ifNoneMatch }),
+    games: (params?: GameOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/games/offers", { query: params as Query, ifNoneMatch }),
+    giftVouchers: (params?: CategoryOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/gift-vouchers/offers", { query: params as Query, ifNoneMatch }),
+    tv: (params?: CategoryOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/tv/offers", { query: params as Query, ifNoneMatch }),
+    bills: (params?: CategoryOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/bills/offers", { query: params as Query, ifNoneMatch }),
+    checks: (params?: CategoryOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
+      this.request("GET", "/checks/offers", { query: params as Query, ifNoneMatch }),
   };
 
   readonly quotes = {

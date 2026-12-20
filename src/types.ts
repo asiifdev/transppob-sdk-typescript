@@ -30,7 +30,7 @@ export type Node = {
 };
 
 export type Category = Node & {
-  flow: "direct_topup" | "validate_then_topup" | "inquiry_pay" | "voucher_delivery";
+  flow: "direct_topup" | "validate_then_topup" | "inquiry_pay" | "voucher_delivery" | "check";
   payment_type: "prepaid" | "postpaid";
   levels?: Record<string, "required" | "optional" | "implicit">;
   auto_detect?: string | null;
@@ -64,6 +64,171 @@ export type CatalogTree = { data: CatalogTreeEntry[]; meta?: ListMeta };
 export type NodeList = { data: Node[]; meta?: ListMeta };
 export type CategoryList = { data: Category[]; meta?: ListMeta };
 export type ProductList = { data: Product[]; meta?: ListMeta };
+
+export type OfferType =
+  | "nominal_topup"
+  | "data_pack"
+  | "voice_sms_pack"
+  | "game_item"
+  | "gift_voucher"
+  | "tv_package"
+  | "service"
+  | "validity_extension"
+  | (string & {});
+
+export type OfferBrand = { slug: string; name: string; kind: string };
+
+export type OfferNominalSpec = {
+  face_value: number;
+  currency: string;
+  admin_fee: number;
+  fee_model: string;
+};
+
+export type OfferDataComponent = {
+  seq: number;
+  kind: string;
+  unlimited: boolean;
+  amount_value?: number;
+  amount_unit?: string;
+  amount_kb?: number;
+  app_slug?: string;
+  app_name?: string;
+};
+
+export type OfferDataPackSpec = {
+  family_slug?: string;
+  family_name?: string;
+  zone_slug?: string;
+  zone_name?: string;
+  network_gen?: string;
+  validity_kind: string;
+  validity_value?: number;
+  validity_unit?: string;
+  validity_minutes?: number;
+  quota_total_kb: number;
+  quota_main_kb: number;
+  has_unlimited: boolean;
+  voice_minutes?: number;
+  voice_unlimited?: boolean;
+  voice_scope?: string;
+  sms_count?: number;
+  components: OfferDataComponent[];
+};
+
+export type OfferVoiceSMSSpec = {
+  family_slug?: string;
+  family_name?: string;
+  zone_slug?: string;
+  zone_name?: string;
+  voice_minutes?: number;
+  voice_unlimited: boolean;
+  voice_scope?: string;
+  sms_count?: number;
+  validity_value?: number;
+  validity_unit?: string;
+  validity_minutes?: number;
+};
+
+export type OfferGameItemSpec = {
+  item_kind: string;
+  currency_slug?: string;
+  currency_label?: string;
+  qty?: number;
+  bonus_qty: number;
+  server_region_slug?: string;
+  server_region_name?: string;
+  cycles?: number;
+  platform?: string;
+  validity_value?: number;
+  validity_unit?: string;
+  validity_minutes?: number;
+  face_value?: number;
+  face_currency?: string;
+};
+
+export type OfferGiftVoucherSpec = {
+  face_value: number;
+  currency: string;
+  store_region_slug?: string;
+  store_region_name?: string;
+};
+
+export type OfferTVPackageSpec = {
+  package_name: string;
+  device_tier?: string;
+  duration_value?: number;
+  duration_unit?: string;
+  duration_minutes?: number;
+};
+
+export type OfferServiceSpec = {
+  service_kind: string;
+  area?: string;
+};
+
+export type OfferValidityExtensionSpec = {
+  duration_value: number;
+  duration_unit: string;
+  duration_minutes?: number;
+};
+
+export type Offer = {
+  code: string;
+  name: string;
+  description?: string;
+  category: string;
+  payment_type: "prepaid" | "postpaid";
+  offer_type: OfferType;
+  brand: OfferBrand;
+  price: Money;
+  available: boolean;
+  reason?: string | null;
+  nominal?: OfferNominalSpec;
+  data_pack?: OfferDataPackSpec;
+  voice_sms?: OfferVoiceSMSSpec;
+  game_item?: OfferGameItemSpec;
+  gift_voucher?: OfferGiftVoucherSpec;
+  tv_package?: OfferTVPackageSpec;
+  service?: OfferServiceSpec;
+  validity_extension?: OfferValidityExtensionSpec;
+};
+
+export type OfferList = { data: Offer[]; meta?: ListMeta };
+
+export type OfferListParams = {
+  q?: string;
+  category?: string;
+  brand?: string;
+  type?: OfferType;
+  min_price?: number;
+  max_price?: number;
+  cursor?: string;
+  limit?: number;
+};
+
+export type CategoryOfferListParams = {
+  q?: string;
+  brand?: string;
+  min_price?: number;
+  max_price?: number;
+  cursor?: string;
+  limit?: number;
+};
+
+export type DataOfferListParams = CategoryOfferListParams & {
+  min_quota_mb?: number;
+  max_quota_mb?: number;
+  min_validity_days?: number;
+  network_gen?: string;
+  zone?: string;
+};
+
+export type GameOfferListParams = CategoryOfferListParams & {
+  currency?: string;
+  server_region?: string;
+  item_kind?: string;
+};
 
 export type ResolveRequest = {
   category: string;
@@ -153,10 +318,31 @@ export type Order = {
   action?: OrderAction;
   price?: Money;
   result?: Record<string, unknown> | null;
-  failure?: { code: string; message: string } | null;
+  failure?: Failure | null;
   created_at: string;
   updated_at?: string;
 };
+
+/** Alasan gagal rinci. Nilai baru bisa ditambahkan kelak: perlakukan nilai tak dikenal sebagai "unspecified". */
+export type FailureReason =
+  | "unspecified"
+  | "invalid_customer_number"
+  | "customer_number_blocked"
+  | "out_of_area"
+  | "bill_not_available"
+  | "product_unavailable"
+  | "out_of_stock"
+  | "cut_off"
+  | "package_unreg_required"
+  | "kwh_limit_exceeded"
+  | "invalid_amount"
+  | "refunded_by_operator"
+  | "not_processed"
+  | "service_unavailable"
+  | (string & {});
+
+/** `code` stabil (transaction_failed | service_unavailable); `reason` merinci penyebab; `message` siap tampil. */
+export type Failure = { code: string; reason: FailureReason; message: string };
 
 export type CreateOrderInput = {
   reference: string;
@@ -182,7 +368,7 @@ export type Transaction = {
   customer_inputs?: Record<string, unknown>;
   price: Money;
   result?: Record<string, unknown> | null;
-  failure?: { code: string; message: string } | null;
+  failure?: Failure | null;
   version?: number;
   created_at: string;
   updated_at?: string;
