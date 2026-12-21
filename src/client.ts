@@ -6,6 +6,8 @@ import type {
   CatalogTree,
   CategoryList,
   CategoryOfferListParams,
+  CheckData,
+  CreateCheckInput,
   CreateOrderInput,
   CreateQuoteInput,
   CreateTopupInput,
@@ -42,7 +44,7 @@ import type {
 } from "./types.js";
 
 export type ClientOptions = {
-  /** Baku: "https://ppob.asiifdev.com/v1". Ganti untuk sandbox lokal/pengujian. */
+  /** Baku: "https://api.transppob.asia/v1". Ganti untuk sandbox lokal/pengujian. */
   baseUrl?: string;
   /** Untuk pengujian: ganti implementasi fetch (mis. mock). Baku: fetch global. */
   fetchImpl?: typeof fetch;
@@ -50,7 +52,7 @@ export type ClientOptions = {
   timeoutMs?: number;
 };
 
-const DEFAULT_BASE_URL = "https://ppob.asiifdev.com/v1";
+const DEFAULT_BASE_URL = "https://api.transppob.asia/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 type Query = Record<string, string | number | boolean | undefined>;
@@ -200,6 +202,13 @@ export class TransPPOBClient {
     create: (input: CreateOrderInput): Promise<{ data: Order }> => this.request("POST", "/orders", { body: input }),
     get: (id: string): Promise<{ data: Order }> => this.request("GET", `/orders/${encodeURIComponent(id)}`),
     confirm: (id: string): Promise<{ data: Order }> => this.request("POST", `/orders/${encodeURIComponent(id)}/confirm`),
+  };
+
+  /** `POST /checks` dan `GET /checks/{id}` — cek identitas (nickname game, akun e-wallet, pelanggan PLN, tagihan). */
+  readonly checks = {
+    create: (input: CreateCheckInput, idempotencyKey?: string): Promise<{ data: CheckData }> =>
+      this.request("POST", "/checks", { body: input, idempotencyKey }),
+    get: (id: string): Promise<{ data: CheckData }> => this.request("GET", `/checks/${encodeURIComponent(id)}`),
   };
 
   readonly transactions = {

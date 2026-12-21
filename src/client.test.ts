@@ -24,7 +24,7 @@ describe("TransPPOBClient", () => {
     expect(res.data.id).toBe("ord_1");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const [url, init] = (fetchImpl as any).mock.calls[0];
-    expect(url).toBe("https://ppob.asiifdev.com/v1/orders");
+    expect(url).toBe("https://api.transppob.asia/v1/orders");
     expect(init.method).toBe("POST");
     expect(init.headers.Authorization).toBe("Bearer sk_test_abc");
     expect(init.headers["Content-Type"]).toBe("application/json");
@@ -110,7 +110,7 @@ describe("TransPPOBClient", () => {
 
     await expect(client.webhookEndpoints.delete("whe_1")).resolves.toBeUndefined();
     const [url, init] = (fetchImpl as any).mock.calls[0];
-    expect(url).toBe("https://ppob.asiifdev.com/v1/webhook-endpoints/whe_1");
+    expect(url).toBe("https://api.transppob.asia/v1/webhook-endpoints/whe_1");
     expect(init.method).toBe("DELETE");
   });
 
@@ -142,7 +142,7 @@ describe("TransPPOBClient", () => {
     await client.orders.get("a/b");
 
     const [url] = (fetchImpl as any).mock.calls[0];
-    expect(url).toBe("https://ppob.asiifdev.com/v1/orders/a%2Fb");
+    expect(url).toBe("https://api.transppob.asia/v1/orders/a%2Fb");
   });
 
   it("reports.transactions melempar UnexpectedResponseError bila CSV dibalas galat (negatif)", async () => {
@@ -194,5 +194,38 @@ describe("TransPPOBClient", () => {
     await expect(c2.offers.data(undefined, '"etag-1"')).resolves.toBeUndefined();
     const [, init] = (fetch304 as any).mock.calls[0];
     expect(init.headers["If-None-Match"]).toBe('"etag-1"');
+  });
+
+  it("checks.create & checks.get memanggil /checks dengan reference atau Idempotency-Key (positif & negatif)", async () => {
+    const fetchImpl = mockFetch(200, {
+      data: {
+        id: "chk_1",
+        status: "success",
+        product_code: "cek.mlbb",
+        reference: "ref-chk-1",
+        price: { amount: 15, currency: "IDR" },
+        cached: false,
+        result: { kind: "game", display_name: "PlayerOne", name_masked: false, fields: { id: "123", zone: "1201" } },
+        created_at: "2026-12-21T00:00:00Z",
+        updated_at: "2026-12-21T00:00:00Z",
+      },
+    });
+    const client = new TransPPOBClient("sk_test_abc", { fetchImpl, baseUrl: "https://example.test/v1" });
+
+    const created = await client.checks.create({ product_code: "cek.mlbb", customer_inputs: { customer_no: "123(1201)" }, reference: "ref-chk-1" });
+    expect(created.data.id).toBe("chk_1");
+    await client.checks.get("chk_1");
+
+    const calls = (fetchImpl as any).mock.calls;
+    expect(calls[0][0]).toBe("https://example.test/v1/checks");
+    expect(calls[0][1].headers["Idempotency-Key"]).toBeUndefined();
+    expect(calls[1][0]).toBe("https://example.test/v1/checks/chk_1");
+
+    const fetch402 = mockFetch(402, { error: { code: "insufficient_balance", message: "Saldo tidak cukup.", request_id: "req_402" } });
+    const cErr = new TransPPOBClient("sk_test_abc", { fetchImpl: fetch402 });
+    await expect(cErr.checks.create({ product_code: "cek.mlbb", customer_inputs: { customer_no: "123(1201)" } }, "idem-c")).rejects.toMatchObject({
+      status: 402,
+      code: "insufficient_balance",
+    });
   });
 });

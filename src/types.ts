@@ -70,6 +70,7 @@ export type OfferType =
   | "data_pack"
   | "voice_sms_pack"
   | "game_item"
+  | "app_item"
   | "gift_voucher"
   | "tv_package"
   | "service"
@@ -188,6 +189,7 @@ export type Offer = {
   data_pack?: OfferDataPackSpec;
   voice_sms?: OfferVoiceSMSSpec;
   game_item?: OfferGameItemSpec;
+  app_item?: OfferGameItemSpec;
   gift_voucher?: OfferGiftVoucherSpec;
   tv_package?: OfferTVPackageSpec;
   service?: OfferServiceSpec;
@@ -349,6 +351,36 @@ export type CreateOrderInput = {
   product_code: string;
   customer_inputs: Record<string, unknown>;
   max_price?: number;
+};
+
+export type CheckStatus = "success" | "failed" | "pending";
+
+export type CheckResult = {
+  kind: "game" | "ewallet" | "pln" | "bill";
+  display_name: string;
+  name_masked: boolean;
+  fields: Record<string, string>;
+};
+
+export type CheckData = {
+  id: string;
+  status: CheckStatus;
+  product_code: string;
+  reference: string | null;
+  price: Money;
+  cached: boolean;
+  checked_at?: string | null;
+  result?: CheckResult | null;
+  result_expired?: boolean;
+  failure?: Failure | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CreateCheckInput = {
+  product_code: string;
+  customer_inputs: { customer_no: string };
+  reference?: string;
 };
 
 export type TransactionStatus =
