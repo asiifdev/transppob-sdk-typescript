@@ -205,3 +205,12 @@ pnpm test      # vitest
 pnpm typecheck
 pnpm build     # emit dist/
 ```
+
+## Komplain (wajib diintegrasikan)
+
+```ts
+const hasil = await client.complaints.create({ transaction_ids: ["txn_..."], reason: "not_received" });
+const terbuka = await client.complaints.list({ status: "open" });
+```
+
+Ajukan pada hari yang sama dan dengarkan webhook `complaint.updated`.

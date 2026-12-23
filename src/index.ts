@@ -84,4 +84,10 @@ export type {
   WebhookEndpointStatus,
   WebhookSecretRotation,
   WebhookTestEvent,
+  Complaint,
+  ComplaintEvent,
+  ComplaintItemResult,
+  ComplaintReason,
+  ComplaintStatus,
+  CreateComplaintInput,
 } from "./types.js";

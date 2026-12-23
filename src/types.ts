@@ -317,6 +317,8 @@ export type Order = {
   product_code: string;
   customer_inputs?: Record<string, unknown>;
   reference: string;
+  /** ID transaksi di balik order; dipakai untuk `complaints.create`. Belum ada selama `need_action`. */
+  transaction_id?: string;
   action?: OrderAction;
   price?: Money;
   result?: Record<string, unknown> | null;
@@ -584,6 +586,47 @@ export type TransactionEvent = {
   created_at: string;
   environment: string;
   data: { data: Transaction };
+};
+
+export type ComplaintReason = "not_received" | "invalid_serial" | "wrong_product" | "cancel_request" | "other";
+export type ComplaintStatus = "received" | "in_progress" | "refunded" | "delivered" | "closed";
+
+export type Complaint = {
+  id: string;
+  transaction_id: string;
+  reason: ComplaintReason;
+  status: ComplaintStatus;
+  late: boolean;
+  message: string;
+  note: string;
+  product_code: string;
+  customer_no: string;
+  reference?: string | null;
+  price: Money;
+  serial_number: string;
+  refund_window_ends_at: string;
+  created_at: string;
+  updated_at: string;
+  resolved_at?: string | null;
+};
+
+/** Satu permintaan memakai satu alasan; `note` wajib bila `reason` = "other". */
+export type CreateComplaintInput = { transaction_ids: string[]; reason: ComplaintReason; note?: string };
+
+export type ComplaintItemResult = {
+  transaction_id: string;
+  outcome: "created" | "existing" | "not_eligible" | "already_refunded" | "not_found";
+  message: string;
+  complaint?: Complaint;
+};
+
+/** Isi event `complaint.updated` yang dikirim ke endpoint webhook Anda. */
+export type ComplaintEvent = {
+  id: string;
+  type: "complaint.updated";
+  created_at: string;
+  environment: string;
+  data: { data: Complaint };
 };
 
 /** Isi event `catalog.changed` yang dikirim ke endpoint webhook Anda. */

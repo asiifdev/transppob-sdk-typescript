@@ -41,6 +41,10 @@ import type {
   WebhookEndpointCreated,
   WebhookSecretRotation,
   WebhookTestEvent,
+  Complaint,
+  ComplaintItemResult,
+  ComplaintStatus,
+  CreateComplaintInput,
 } from "./types.js";
 
 export type ClientOptions = {
@@ -219,6 +223,16 @@ export class TransPPOBClient {
       params?: { status?: string; reference?: string; from?: string; to?: string; limit?: number; cursor?: string },
     ): Promise<{ data: Transaction[]; meta?: ListMeta }> => this.request("GET", "/transactions", { query: params }),
     get: (id: string): Promise<{ data: Transaction }> => this.request("GET", `/transactions/${encodeURIComponent(id)}`),
+  };
+
+  /** Wajib diintegrasikan: ajukan pada hari yang sama bila produk bermasalah. */
+  readonly complaints = {
+    create: (input: CreateComplaintInput): Promise<{ data: ComplaintItemResult[] }> => this.request("POST", "/complaints", { body: input }),
+    list: (
+      params?: { status?: "open" | ComplaintStatus; transaction_id?: string; limit?: number; cursor?: string },
+    ): Promise<{ data: Complaint[]; meta?: ListMeta }> => this.request("GET", "/complaints", { query: params }),
+    confirmDelivered: (id: string): Promise<{ data: Complaint }> =>
+      this.request("POST", `/complaints/${encodeURIComponent(id)}/confirm-delivered`),
   };
 
   readonly balance = {

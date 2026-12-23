@@ -229,3 +229,23 @@ describe("TransPPOBClient", () => {
     });
   });
 });
+
+describe("komplain", () => {
+  it("mengirim satu alasan untuk banyak transaksi (positif)", async () => {
+    const fetchImpl = mockFetch(200, { data: [{ transaction_id: "txn_1", outcome: "created", message: "ok" }] });
+    const client = new TransPPOBClient("sk_test_abc", { fetchImpl });
+    const res = await client.complaints.create({ transaction_ids: ["txn_1"], reason: "not_received" });
+    expect(res.data[0]?.outcome).toBe("created");
+    const [url, init] = (fetchImpl as any).mock.calls[0];
+    expect(url).toBe("https://api.transppob.asia/v1/complaints");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ transaction_ids: ["txn_1"], reason: "not_received" });
+  });
+
+  it("konfirmasi atas komplain yang tidak bisa dikonfirmasi melempar ApiError (negatif)", async () => {
+    const fetchImpl = mockFetch(409, { error: { code: "invalid_state", message: "Tidak bisa.", request_id: "req_3" } });
+    const client = new TransPPOBClient("sk_test_abc", { fetchImpl });
+    await expect(client.complaints.confirmDelivered("cmp_1")).rejects.toMatchObject({ status: 409, code: "invalid_state" });
+    expect((fetchImpl as any).mock.calls[0][0]).toBe("https://api.transppob.asia/v1/complaints/cmp_1/confirm-delivered");
+  });
+});
