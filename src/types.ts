@@ -362,6 +362,8 @@ export type CheckResult = {
   display_name: string;
   name_masked: boolean;
   fields: Record<string, string>;
+  /** Jawaban lengkap satu baris; ada bila memuat lebih dari nama dan field yang dikenal. */
+  text?: string;
 };
 
 export type CheckData = {
@@ -381,7 +383,8 @@ export type CheckData = {
 
 export type CreateCheckInput = {
   product_code: string;
-  customer_inputs: { customer_no: string };
+  /** server/zone_id untuk game ber-server; boleh juga digabung di customer_no: "12345678|1201". */
+  customer_inputs: { customer_no: string; server?: string; zone_id?: string };
   reference?: string;
 };
 

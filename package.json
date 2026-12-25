@@ -1,6 +1,6 @@
 {
   "name": "@transppob/sdk",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "SDK TypeScript resmi untuk TransPPOB API (katalog, pesanan, transaksi, saldo, top-up, webhook).",
   "license": "MIT",
   "homepage": "https://github.com/asiifdev/transppob-sdk-typescript#readme",
