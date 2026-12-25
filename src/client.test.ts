@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, UnexpectedResponseError } from "./errors.js";
+import { ApiError, NetworkError, UnexpectedResponseError } from "./errors.js";
 import { TransPPOBClient } from "./client.js";
 
 function mockFetch(status: number, body: unknown, headersOk = true) {
@@ -248,4 +248,79 @@ describe("komplain", () => {
     await expect(client.complaints.confirmDelivered("cmp_1")).rejects.toMatchObject({ status: 409, code: "invalid_state" });
     expect((fetchImpl as any).mock.calls[0][0]).toBe("https://api.transppob.asia/v1/complaints/cmp_1/confirm-delivered");
   });
+});
+
+const reply = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+  vi.fn(async () => new Response(JSON.stringify(body), { status, headers })) as unknown as typeof fetch;
+const calls = (f: typeof fetch) => (f as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls;
+const ORDER = { reference: "r1", product_code: "TSEL10", customer_inputs: { customer_no: "081234567890" } };
+
+describe("jawaban yang tidak sampai", () => {
+  const client = (fetchImpl: typeof fetch) => new TransPPOBClient("sk_test_abc", { fetchImpl, timeoutMs: 20 });
+
+  it("sambungan putus menjadi NetworkError, tetap TypeError seperti sebelumnya", async () => {
+    const cause = new TypeError("fetch failed");
+    const err = await client(vi.fn(async () => { throw cause; }) as unknown as typeof fetch).orders.create(ORDER).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NetworkError);
+    expect(err).toBeInstanceOf(TypeError);
+    expect(err).toMatchObject({ timedOut: false, cause });
+  });
+
+  it("batas waktu ditandai timedOut, namanya tetap TimeoutError", async () => {
+    const hang = ((_: string, init: RequestInit) => new Promise((_ok, no) => init.signal!.addEventListener("abort", () => no(init.signal!.reason)))) as unknown as typeof fetch;
+    const err = await client(hang).orders.create(ORDER).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(NetworkError);
+    expect(err).toMatchObject({ timedOut: true, name: "TimeoutError" });
+  });
+
+  it("putus saat membaca isi jawaban juga NetworkError", async () => {
+    const cut = (async () => new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }), { status: 202 })) as unknown as typeof fetch;
+    await expect(client(cut).orders.create(ORDER)).rejects.toBeInstanceOf(NetworkError);
+  });
+
+  it("galat API biasa bukan NetworkError (negatif)", async () => {
+    const f = reply(409, { error: { code: "price_changed", message: "x", request_id: "r" } });
+    await expect(client(f).orders.create(ORDER)).rejects.not.toBeInstanceOf(NetworkError);
+  });
+});
+
+describe("header jawaban", () => {
+  it("Retry-After tersedia dalam detik, dan kosong bila tidak dikirim", async () => {
+    const body = { error: { code: "rate_limited", message: "x", request_id: "r" } };
+    const get = (headers: Record<string, string>) => new TransPPOBClient("k", { fetchImpl: reply(429, body, headers) }).balance.get().catch((e: ApiError) => e.retryAfterSeconds);
+    expect(await get({ "retry-after": "12" })).toBe(12);
+    expect(await get({ "retry-after": new Date(Date.now() - 60_000).toUTCString() })).toBe(0);
+    expect(await get({ "retry-after": "ngawur" })).toBeUndefined();
+    expect(await get({})).toBeUndefined();
+  });
+
+  it("ETag dikembalikan dan bisa dipakai sebagai ifNoneMatch", async () => {
+    const f = reply(200, { data: [] }, { etag: '"v1"' });
+    const c = new TransPPOBClient("k", { fetchImpl: f });
+    const tree = await c.catalog.getTree();
+    expect(tree.etag).toBe('"v1"');
+    await c.catalog.getTree(undefined, tree.etag);
+    expect((calls(f)[1]![1].headers as Record<string, string>)["If-None-Match"]).toBe('"v1"');
+  });
+
+  it("ulangan pesanan ditandai replayed; pesanan baru tidak", async () => {
+    const make = (headers: Record<string, string>) => new TransPPOBClient("k", { fetchImpl: reply(200, { data: { id: "ord_1" } }, headers) }).orders.create(ORDER);
+    expect((await make({ "idempotent-replayed": "true" })).replayed).toBe(true);
+    expect((await make({})).replayed).toBeUndefined();
+  });
+});
+
+it("metode baru memanggil alamat yang benar", async () => {
+  const f = reply(200, { data: [] });
+  const c = new TransPPOBClient("k", { fetchImpl: f, baseUrl: "https://x/v1" });
+  await c.orders.findByReference("INV-1");
+  await c.topups.cancel("top_1");
+  await c.webhookEndpoints.resendFailed("whe_1", { since: "2026-12-26T00:00:00Z" });
+  await c.balance.listMovements({ from: "2026-12-01", to: "2026-12-02", type: "refund", order: "asc" });
+  expect(calls(f).map(([u, i]) => `${i.method} ${u}`)).toEqual([
+    "GET https://x/v1/orders?reference=INV-1",
+    "POST https://x/v1/topups/top_1/cancel",
+    "POST https://x/v1/webhook-endpoints/whe_1/resend-failed",
+    "GET https://x/v1/balance/movements?from=2026-12-01&to=2026-12-02&type=refund&order=asc",
+  ]);
 });

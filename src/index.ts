@@ -1,9 +1,11 @@
 export { TransPPOBClient } from "./client.js";
 export type { ClientOptions } from "./client.js";
-export { ApiError, UnexpectedResponseError } from "./errors.js";
+export { ApiError, NetworkError, UnexpectedResponseError } from "./errors.js";
 export { verifyWebhookSignature } from "./webhook.js";
 export type {
   ApiErrorBody,
+  ApiErrorDetail,
+  BillDetails,
   Balance,
   Category,
   CategoryList,
@@ -33,6 +35,7 @@ export type {
   Money,
   Movement,
   MovementList,
+  MovementListParams,
   MovementType,
   Node,
   NodeKind,
@@ -82,6 +85,7 @@ export type {
   WebhookEndpoint,
   WebhookEndpointCreated,
   WebhookEndpointStatus,
+  WebhookEventType,
   WebhookSecretRotation,
   WebhookTestEvent,
   Complaint,

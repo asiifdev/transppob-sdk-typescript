@@ -51,17 +51,15 @@ const client = new TransPPOBClient(process.env.TRANSPPOB_API_KEY!);
 ```ts
 const tree = await client.catalog.getTree(); // { data: CatalogTreeEntry[], meta? } — kategori → grup → provider → varian → produk
 const hasil = await client.catalog.searchProducts("telkomsel pulsa"); // { data: Product[], meta? }
-const { data: produk } = await client.catalog.getProduct("telkomsel-pulsa-5000"); // Product tunggal
+const { data: produk } = await client.catalog.getProduct("TSEL5"); // Product tunggal
 ```
 
-`getRoot`/`getTree` mendukung caching HTTP: kirim ETag dari panggilan sebelumnya sebagai argumen kedua
-(`ifNoneMatch`, lihat `meta` pada respons untuk info versi katalog) — jika katalog belum berubah, server
-balas 304 dan method ini mengembalikan `undefined` (hemat bandwidth, jangan diperlakukan sebagai error):
+`getRoot`/`getTree` dan `offers.*` mendukung cache HTTP. Simpan `etag` dari jawaban, lalu kirim sebagai `ifNoneMatch`;
+bila katalog belum berubah, hasilnya `undefined` (bukan galat):
 
 ```ts
-// simpanEtag didapat dari header ETag respons sebelumnya (via proxy/log Anda sendiri, atau catalog.listChanges
-// di bawah untuk mendeteksi perubahan tanpa perlu menyimpan ETag sama sekali):
-const tidakBerubah = await client.catalog.getTree(undefined, simpanEtag); // undefined kalau katalog belum berubah sejak itu
+const baru = await client.catalog.getTree(undefined, tree.etag);
+const katalog = baru ?? tree; // undefined = pakai salinan yang sudah Anda simpan
 ```
 
 Alternatif yang lebih sederhana untuk mendeteksi perubahan katalog: `client.catalog.listChanges(sejakVersi)`
@@ -72,48 +70,52 @@ mengembalikan daftar perubahan sejak nomor versi tertentu (`meta.catalog_version
 Ini jalur yang disarankan untuk kebanyakan kasus (satu panggilan, markup & harga sudah final di respons):
 
 ```ts
-const { data: order } = await client.orders.create({
-  reference: "order-saya-001", // ID milik Anda sendiri, unik per percobaan transaksi baru
-  product_code: "telkomsel-pulsa-5000",
+const pesanan = {
+  reference: "INV-1001", // ID pesanan milik Anda, satu untuk satu pembelian
+  product_code: "TSEL5",
   customer_inputs: { customer_no: "081234567890" },
-});
+  max_price: 6_000, // opsional: tolak bila harga sudah di atas ini
+};
+const { data: order } = await client.orders.create(pesanan);
 // order.status: "pending" | "need_action" | "success" | "failed"
 
-// Reference yang SAMA + payload yang SAMA → aman dipanggil ulang (retry aman, tidak beli ganda).
-// Reference yang SAMA + payload BEDA → server menolak (bukan membuat transaksi baru diam-diam).
-
-// Cek status kapan saja (mis. polling setelah status "pending"):
+// Cek status kapan saja (misalnya sesudah "pending"):
 const { data: terbaru } = await client.orders.get(order.id);
 
-// Sebagian produk pascabayar butuh konfirmasi eksplisit setelah tagihan tampil ke user
-// (order.action berisi detail tagihan untuk ditampilkan, mis. nama pelanggan & jumlah):
-if (terbaru.status === "need_action" && terbaru.action?.type === "confirm_payment") {
-  console.log(terbaru.action.customer_name, terbaru.action.amount); // tampilkan ke user dulu...
-  await client.orders.confirm(order.id); // ...baru konfirmasi setelah user setuju
+// Pascabayar berhenti di need_action: tampilkan tagihannya, lalu bayar sesudah pengguna setuju.
+if (terbaru.status === "need_action" && terbaru.action) {
+  console.log(terbaru.action.customer_name, terbaru.action.amount);
+  await client.orders.confirm(order.id);
 }
 ```
 
-### 4. Jalur lanjutan: quote → validasi → transaksi
+- **Mengulang aman.** `reference` dan isi yang sama mengembalikan pesanan semula dengan `replayed: true`, tanpa pembelian baru.
+- **Permintaan yang ditolak tidak menghabiskan `reference`.** Betulkan kode, nomor, atau `max_price`, lalu kirim lagi dengan `reference` yang sama.
+- **`reference_reuse`** berarti reference itu sudah punya pesanan dengan isi berbeda. Periksa dengan `client.orders.findByReference("INV-1001")` sebelum membeli lagi.
+- **`success` bisa berubah menjadi `failed`** bila dananya dikembalikan kemudian; `refunded_at` terisi. Dengarkan webhook `transaction.reversed`.
 
-Dipakai kalau Anda butuh kontrol lebih (mis. tampilkan estimasi harga ke user dulu sebelum submit, terpisah
-dari alur `/orders`):
+### 4. Jalur lanjutan: cek tagihan, cek nama, transaksi
+
+Dipakai bila Anda ingin mengatur tiap langkah sendiri. `idempotencyKey` wajib untuk `quotes.create` dan
+`transactions.create`: buat satu per pembelian, simpan, dan pakai lagi saat mengulang.
 
 ```ts
-const idemKey = crypto.randomUUID(); // wajib untuk createQuote — simpan kalau perlu retry panggilan yang sama
-const { data: quote } = await client.quotes.create({ product_code: "telkomsel-pulsa-5000", customer_inputs: { customer_no: "081234567890" } }, idemKey);
-// tampilkan quote.total_price (mis. `Rp${quote.total_price.amount}`) ke user, quote berlaku sampai quote.expires_at...
+const { data: nama } = await client.validations.create({ product_code: "PLN20", customer_inputs: { customer_no: "12345678901" } });
+if (nama.valid) console.log(nama.customer_name); // tampilkan sebelum pelanggan membayar
 
-const { data: validasi } = await client.validations.create({ product_code: "pln-pascabayar", customer_inputs: { customer_no: "1234567890" } });
-if (validasi.valid) console.log(validasi.customer_name); // tampilkan nama pelanggan sebelum beli
-
-const { data: trx } = await client.transactions.create({ quote_id: quote.quote_id }); // atau { product_code, customer_inputs } langsung
+const { data: quote } = await client.quotes.create(
+  { product_code: "PLN-PASCABAYAR", customer_inputs: { customer_no: "530000000001" } },
+  "INV-1002-cek",
+);
+// tampilkan quote.total_price; berlaku sampai quote.expires_at
+const { data: trx } = await client.transactions.create({ quote_id: quote.quote_id }, "INV-1002-bayar");
 ```
 
 ### 5. Saldo & laporan
 
 ```ts
 const { data: balance } = await client.balance.get(); // { available, held, total }: masing-masing { amount, currency }
-const { data: movements } = await client.balance.listMovements({ limit: 50 });
+const { data: movements } = await client.balance.listMovements({ from: "2026-12-01", to: "2026-12-14", type: "refund" });
 
 // Laporan transaksi, bisa JSON ({ data, meta }) atau CSV mentah tergantung format:
 const json = await client.reports.transactions({ from: "2026-12-01", to: "2026-12-14" });
@@ -128,8 +130,9 @@ if (typeof csv === "string") {
 ```ts
 const { data: topup } = await client.topups.create(
   { amount: 1_000_000, method: "bank_transfer", bank: "bca" },
-  crypto.randomUUID(), // idempotencyKey, wajib untuk createTopup
+  "TOPUP-2026-12-14-01", // idempotencyKey: simpan, pakai lagi saat mengulang
 );
+// Belum ditransfer dan ingin batal: await client.topups.cancel(topup.id);
 ```
 
 ### 7. Webhook: terima & verifikasi event
@@ -148,6 +151,7 @@ app.post("/webhook/transppob", express.raw({ type: "application/json" }), (req, 
   if (!ok) return res.sendStatus(401); // signature salah, atau timestamp kedaluwarsa (>5 menit baku; argumen ke-4 mengubahnya)
 
   const event = JSON.parse(req.body.toString("utf8"));
+  // transaction.*: event.data adalah transaksinya (event.data.id, event.data.status, event.data.reference).
   // Simpan id event Anda sendiri sebelum memprosesnya, lalu skip kalau sudah pernah diproses —
   // webhook bisa dikirim lebih dari sekali (at-least-once delivery), proses harus idempoten.
   res.sendStatus(200); // balas cepat; proses berat lakukan async setelah respons 200
@@ -158,12 +162,15 @@ Mendaftar/kelola endpoint webhook lewat API (bukan dashboard):
 
 ```ts
 const { data: endpoint } = await client.webhookEndpoints.create(
-  { url: "https://toko-saya.com/webhook/transppob", event_types: ["transaction.updated"] },
-  crypto.randomUUID(), // idempotencyKey, wajib untuk createWebhookEndpoint
+  { url: "https://toko-saya.com/webhook/transppob", event_types: ["transaction.success", "transaction.failed", "transaction.reversed"] },
+  "webhook-toko-saya", // idempotencyKey
 );
 if ("secret" in endpoint) {
   console.log(endpoint.secret); // simpan SEKARANG — dipakai sebagai argumen ke-3 verifyWebhookSignature, hanya tampil sekali (saat create)
 }
+
+// Sesudah server Anda sempat mati, kirim ulang semua yang gagal:
+await client.webhookEndpoints.resendFailed(endpoint.id);
 
 // Rotasi secret berkala (secret lama tetap berlaku 24 jam agar tak ada downtime verifikasi):
 const { data: rotasi } = await client.webhookEndpoints.rotateSecret(endpoint.id, crypto.randomUUID());
@@ -171,25 +178,29 @@ const { data: rotasi } = await client.webhookEndpoints.rotateSecret(endpoint.id,
 
 ### 8. Menangani error
 
-Semua error dari API (4xx/5xx dengan body `{error: {...}}` sesuai kontrak) dilempar sebagai `ApiError`:
-
 ```ts
-import { ApiError, UnexpectedResponseError } from "@transppob/sdk";
+import { ApiError, NetworkError, UnexpectedResponseError } from "@transppob/sdk";
 
 try {
-  await client.orders.create({ reference: "x", product_code: "y", customer_inputs: {} });
+  await client.orders.create(pesanan);
 } catch (e) {
-  if (e instanceof ApiError) {
-    // SELALU cabangkan pada e.code (stabil, mis. "insufficient_balance", "price_changed", "duplicate_reference"),
-    // JANGAN pada e.message (teks untuk manusia, bisa berubah tanpa pemberitahuan).
-    if (e.code === "insufficient_balance") { /* ... */ }
-    console.error(e.status, e.code, e.requestId); // sertakan requestId saat lapor ke support
-  } else if (e instanceof UnexpectedResponseError) {
-    // Respons bukan JSON yang diharapkan (mis. gateway timeout mengembalikan HTML) — anggap gagal/pending,
-    // JANGAN dianggap sukses, dan cek ulang status via client.orders.get(...).
+  if (e instanceof ApiError && e.status < 500) {
+    // Ditolak, belum ada pembelian. Cabangkan pada e.code, bukan e.message.
+    if (e.code === "insufficient_balance") { /* top-up dulu */ }
+    if (e.code === "rate_limited") { /* tunggu e.retryAfterSeconds detik, lalu ulangi */ }
+    console.error(e.status, e.code, e.details, e.requestId); // sertakan requestId saat menghubungi dukungan
+  } else if (e instanceof NetworkError || e instanceof UnexpectedResponseError || e instanceof ApiError) {
+    // HASIL BELUM DIKETAHUI: pesanan bisa saja sudah masuk. Jangan membuat reference baru.
+    // Kirim lagi `pesanan` yang sama persis sampai dijawab.
   }
 }
 ```
+
+| Galat | Artinya | Tindakan |
+|---|---|---|
+| `ApiError` 4xx | Ditolak | Perbaiki menurut `code` dan `details`; `reference` masih bisa dipakai |
+| `reference_reuse` (409) | Reference sudah punya pesanan lain | `orders.findByReference(...)` dulu |
+| `ApiError` 5xx, `NetworkError`, `UnexpectedResponseError` | Hasil belum diketahui | Ulangi dengan `reference` dan isi yang sama |
 
 ### Referensi lengkap
 

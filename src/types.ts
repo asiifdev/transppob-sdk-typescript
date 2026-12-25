@@ -59,7 +59,9 @@ export type TreeNode = (Node & { children?: TreeNode[] }) | Product;
 
 export type CatalogTreeEntry = Category & { children?: TreeNode[] };
 
-export type CatalogTree = { data: CatalogTreeEntry[]; meta?: ListMeta };
+export type CatalogTree = {
+  /** Kirim sebagai `ifNoneMatch` pada panggilan berikutnya. */
+  etag?: string; data: CatalogTreeEntry[]; meta?: ListMeta };
 
 export type NodeList = { data: Node[]; meta?: ListMeta };
 export type CategoryList = { data: Category[]; meta?: ListMeta };
@@ -196,7 +198,9 @@ export type Offer = {
   validity_extension?: OfferValidityExtensionSpec;
 };
 
-export type OfferList = { data: Offer[]; meta?: ListMeta };
+export type OfferList = {
+  /** Kirim sebagai `ifNoneMatch` pada panggilan berikutnya. */
+  etag?: string; data: Offer[]; meta?: ListMeta };
 
 export type OfferListParams = {
   q?: string;
@@ -274,6 +278,15 @@ export type CatalogChanges = {
   data?: { from_version: number; to_version: number; changes: CatalogChange[]; more: boolean };
 };
 
+/** bill_amount + admin_fee + price_adjustment = jumlah yang dipotong dari saldo Anda. */
+export type BillDetails = {
+  bill_amount?: number;
+  admin_fee?: number;
+  /** Negatif = potongan untuk Anda; positif = biaya layanan. */
+  price_adjustment?: number;
+  [key: string]: unknown;
+};
+
 export type QuoteStatus = "active" | "used" | "expired";
 
 export type CreateQuoteInput = { product_code: string; customer_inputs: Record<string, unknown> };
@@ -285,7 +298,7 @@ export type Quote = {
   customer_name?: string | null;
   period?: string | null;
   total_price: Money;
-  bill_details?: Record<string, unknown>;
+  bill_details?: BillDetails;
   status: QuoteStatus;
   expires_at: string;
   created_at: string;
@@ -301,13 +314,16 @@ export type ValidationResult = {
   power?: string;
 };
 
+/** `success` masih bisa menjadi `failed` bila dananya dikembalikan kemudian (lihat `Order.refunded_at`). */
 export type OrderStatus = "pending" | "need_action" | "success" | "failed";
 
 export type OrderAction = {
   type: "confirm_payment";
   customer_name: string | null;
   period: string | null;
+  /** Yang dipotong dari saldo Anda saat dikonfirmasi. */
   amount: Money;
+  bill_details?: BillDetails;
   expires_at: string;
 };
 
@@ -323,6 +339,9 @@ export type Order = {
   price?: Money;
   result?: Record<string, unknown> | null;
   failure?: Failure | null;
+  /** Ada bila pesanan sempat berhasil lalu dananya dikembalikan; `status` menjadi `failed`. */
+  refunded_at?: string;
+  warnings?: { code: string; message: string }[];
   created_at: string;
   updated_at?: string;
 };
@@ -441,6 +460,17 @@ export type Movement = {
   reference?: string | null;
 };
 
+export type MovementListParams = {
+  /** Tanggal WIB (YYYY-MM-DD), berpasangan dengan `to`; rentang paling panjang 92 hari. */
+  from?: string;
+  to?: string;
+  type?: MovementType;
+  order?: "asc" | "desc";
+  format?: "json" | "csv";
+  limit?: number;
+  cursor?: string;
+};
+
 export type MovementList = { data: Movement[]; meta?: ListMeta };
 
 export type ReportGroup = { count: number; total_price: Money };
@@ -514,7 +544,7 @@ export type DailySummary = { data: DailySummaryRow[]; meta?: ListMeta };
 
 export type TopupMethod = "qris_dynamic" | "bank_transfer";
 export type TopupBank = "bsi" | "bca" | "seabank";
-export type TopupStatus = "pending" | "awaiting_verification" | "credited" | "expired" | "rejected";
+export type TopupStatus = "pending" | "awaiting_verification" | "credited" | "expired" | "rejected" | "cancelled";
 
 export type CreateTopupInput = {
   amount: number;
@@ -537,6 +567,15 @@ export type Topup = {
   pay_to?: Record<string, unknown>;
 };
 
+export type WebhookEventType =
+  | "transaction.processing"
+  | "transaction.success"
+  | "transaction.failed"
+  | "transaction.pending_verification"
+  | "transaction.reversed"
+  | "complaint.updated"
+  | "catalog.changed";
+
 export type WebhookEndpointStatus = "active" | "disabled";
 
 export type WebhookEndpoint = {
@@ -550,9 +589,10 @@ export type WebhookEndpoint = {
 
 export type WebhookEndpointCreated = WebhookEndpoint & { secret: string };
 
-export type CreateWebhookEndpointInput = { url: string; event_types?: string[] };
+/** `event_types` kosong = semua jenis event. */
+export type CreateWebhookEndpointInput = { url: string; event_types?: WebhookEventType[] };
 
-export type UpdateWebhookEndpointInput = { url?: string; status?: WebhookEndpointStatus };
+export type UpdateWebhookEndpointInput = { url?: string; status?: WebhookEndpointStatus; event_types?: WebhookEventType[] };
 
 export type WebhookSecretRotation = { id: string; secret?: string; previous_secret_expires_at: string };
 
@@ -566,6 +606,8 @@ export type WebhookDelivery = {
   event_type: string;
   endpoint_id: string;
   status: WebhookDeliveryStatus;
+  /** Ditahan karena alamatnya nonaktif atau sedang dijeda; terkirim sendiri sesudah alamatnya aktif lagi. */
+  held?: boolean;
   attempts: number;
   next_attempt_at: string;
   last_status_code?: number | null;
@@ -587,8 +629,8 @@ export type TransactionEvent = {
   id: string;
   type: "transaction.processing" | "transaction.success" | "transaction.failed" | "transaction.pending_verification" | "transaction.reversed";
   created_at: string;
-  environment: string;
-  data: { data: Transaction };
+  environment: "sandbox" | "live";
+  data: Transaction;
 };
 
 export type ComplaintReason = "not_received" | "invalid_serial" | "wrong_product" | "cancel_request" | "other";
@@ -628,7 +670,7 @@ export type ComplaintEvent = {
   id: string;
   type: "complaint.updated";
   created_at: string;
-  environment: string;
+  environment: "sandbox" | "live";
   data: { data: Complaint };
 };
 
@@ -637,11 +679,13 @@ export type CatalogChangedEvent = {
   id: string;
   type: "catalog.changed";
   created_at: string;
-  environment: "test" | "live";
-  catalog_version: number;
-  previous_version: number;
-  data: { summary?: Record<string, number>; changes: CatalogChange[]; more: boolean; changes_href?: string };
+  environment: "sandbox" | "live";
+  /** Hanya ringkasan; ambil daftarnya dengan `catalog.listChanges(previous_version)`. */
+  data: { catalog_version: number; previous_version: number; change_count: number; summary: Record<string, number>; changes_href: string };
 };
+
+/** `field` = nama isian yang salah; `message` = apa yang harus dibetulkan. */
+export type ApiErrorDetail = { field?: string; message?: string; [key: string]: unknown };
 
 /** Bentuk badan galat API, sesuai skema Error di openapi.yaml. */
 export type ApiErrorBody = {
@@ -649,7 +693,7 @@ export type ApiErrorBody = {
     code: string;
     message: string;
     request_id: string;
-    details?: unknown[];
+    details?: ApiErrorDetail[];
     doc_url?: string;
   };
 };

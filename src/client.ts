@@ -1,4 +1,4 @@
-import { ApiError, UnexpectedResponseError } from "./errors.js";
+import { ApiError, NetworkError, UnexpectedResponseError } from "./errors.js";
 import type {
   ApiErrorBody,
   Balance,
@@ -17,6 +17,7 @@ import type {
   DataOfferListParams,
   GameOfferListParams,
   ListMeta,
+  MovementListParams,
   MovementList,
   NodeList,
   Offer,
@@ -104,18 +105,20 @@ export class TransPPOBClient {
     if (opts.idempotencyKey) headers["Idempotency-Key"] = opts.idempotencyKey;
     if (opts.ifNoneMatch) headers["If-None-Match"] = opts.ifNoneMatch;
 
-    const res = await this.fetchImpl(url, {
-      method,
-      headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
-      signal: AbortSignal.timeout(this.timeoutMs),
-    });
+    const body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
+    let res: Response;
+    let text: string;
+    try {
+      res = await this.fetchImpl(url, { method, headers, body, signal: AbortSignal.timeout(this.timeoutMs) });
+      text = res.status === 204 || res.status === 304 ? "" : await res.text(); // sambungan juga bisa putus saat membaca isi
+    } catch (cause) {
+      throw new NetworkError(cause);
+    }
 
     // 304 (ETag katalog cocok) tak punya badan untuk diuraikan — pemanggil memakai salinan tersimpannya.
     if (res.status === 204 || res.status === 304) return undefined as T;
 
     const contentType = res.headers.get("content-type") ?? "";
-    const text = await res.text();
 
     if (contentType.includes("text/csv")) {
       if (!res.ok) throw new UnexpectedResponseError(res.status, text);
@@ -130,8 +133,13 @@ export class TransPPOBClient {
     }
 
     if (!res.ok) {
-      if (isApiErrorBody(parsed)) throw new ApiError(res.status, parsed);
+      if (isApiErrorBody(parsed)) throw new ApiError(res.status, parsed, retryAfter(res.headers.get("retry-after")));
       throw new UnexpectedResponseError(res.status, text);
+    }
+    if (typeof parsed === "object" && parsed !== null) {
+      const etag = res.headers.get("etag");
+      if (etag) (parsed as { etag?: string }).etag = etag;
+      if (res.headers.get("idempotent-replayed") === "true") (parsed as { replayed?: boolean }).replayed = true;
     }
     return parsed as T;
   }
@@ -170,7 +178,7 @@ export class TransPPOBClient {
   readonly offers = {
     list: (params?: OfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
       this.request("GET", "/offers", { query: params as Query, ifNoneMatch }),
-    get: (code: string, ifNoneMatch?: string): Promise<{ data: Offer; meta?: ListMeta }> =>
+    get: (code: string, ifNoneMatch?: string): Promise<{ data: Offer; meta?: ListMeta; etag?: string }> =>
       this.request("GET", `/offers/${encodeURIComponent(code)}`, { ifNoneMatch }),
     pulsa: (params?: CategoryOfferListParams, ifNoneMatch?: string): Promise<OfferList> =>
       this.request("GET", "/pulsa/offers", { query: params as Query, ifNoneMatch }),
@@ -203,21 +211,28 @@ export class TransPPOBClient {
 
   /** `POST /orders` lalu `GET /orders/{id}` dan `POST /orders/{id}/confirm` — satu bentuk untuk prabayar & pascabayar. */
   readonly orders = {
-    create: (input: CreateOrderInput): Promise<{ data: Order }> => this.request("POST", "/orders", { body: input }),
+    /**
+     * Aman diulang dengan `reference` dan isi yang sama: jawabannya pesanan semula dengan `replayed: true`, tanpa pembelian
+     * baru. Bila jawaban tidak sampai (`NetworkError`, `UnexpectedResponseError`, HTTP 5xx), ulangi persis seperti itu.
+     */
+    create: (input: CreateOrderInput): Promise<{ data: Order; replayed?: boolean }> => this.request("POST", "/orders", { body: input }),
+    /** Pesanan milik satu `reference`: 0 atau 1 isi. Kosong = reference itu belum menghasilkan pesanan. */
+    findByReference: (reference: string): Promise<{ data: Order[] }> => this.request("GET", "/orders", { query: { reference } }),
     get: (id: string): Promise<{ data: Order }> => this.request("GET", `/orders/${encodeURIComponent(id)}`),
     confirm: (id: string): Promise<{ data: Order }> => this.request("POST", `/orders/${encodeURIComponent(id)}/confirm`),
   };
 
   /** `POST /checks` dan `GET /checks/{id}` — cek identitas (nickname game, akun e-wallet, pelanggan PLN, tagihan). */
   readonly checks = {
-    create: (input: CreateCheckInput, idempotencyKey?: string): Promise<{ data: CheckData }> =>
+    /** Isi `reference` atau `idempotencyKey` (salah satu wajib). */
+    create: (input: CreateCheckInput, idempotencyKey?: string): Promise<{ data: CheckData; replayed?: boolean }> =>
       this.request("POST", "/checks", { body: input, idempotencyKey }),
     get: (id: string): Promise<{ data: CheckData }> => this.request("GET", `/checks/${encodeURIComponent(id)}`),
   };
 
   readonly transactions = {
-    /** Kontrol penuh: isi salah satu dari {product_code,customer_inputs} atau {quote_id}. Kebanyakan integrasi cukup pakai `orders`. */
-    create: (input: CreateTransactionInput, idempotencyKey?: string): Promise<{ data: Transaction }> =>
+    /** Kontrol penuh: isi salah satu dari {product_code,customer_inputs} atau {quote_id}. Kebanyakan integrasi cukup pakai `orders`. Wajib `idempotencyKey`. */
+    create: (input: CreateTransactionInput, idempotencyKey: string): Promise<{ data: Transaction; replayed?: boolean }> =>
       this.request("POST", "/transactions", { body: input, idempotencyKey }),
     list: (
       params?: { status?: string; reference?: string; from?: string; to?: string; limit?: number; cursor?: string },
@@ -237,7 +252,9 @@ export class TransPPOBClient {
 
   readonly balance = {
     get: (): Promise<{ data: Balance }> => this.request("GET", "/balance"),
-    listMovements: (params?: { limit?: number; cursor?: string }): Promise<MovementList> => this.request("GET", "/balance/movements", { query: params }),
+    /** `format: "csv"` mengembalikan string CSV mentah, bukan objek. */
+    listMovements: <P extends MovementListParams = MovementListParams>(params?: P): Promise<P extends { format: "csv" } ? string : MovementList> =>
+      this.request("GET", "/balance/movements", { query: params }),
   };
 
   readonly reports = {
@@ -253,6 +270,8 @@ export class TransPPOBClient {
     list: (params?: { status?: string; limit?: number; cursor?: string }): Promise<{ data: Topup[]; next_cursor?: string | null }> =>
       this.request("GET", "/topups", { query: params }),
     get: (id: string): Promise<{ data: Topup }> => this.request("GET", `/topups/${encodeURIComponent(id)}`),
+    /** Membatalkan tagihan yang masih `pending`. Jangan dipakai bila sudah mentransfer. */
+    cancel: (id: string): Promise<{ data: Topup }> => this.request("POST", `/topups/${encodeURIComponent(id)}/cancel`),
     reportPayment: (id: string): Promise<{ data: Topup }> => this.request("POST", `/topups/${encodeURIComponent(id)}/payment-report`),
   };
 
@@ -270,6 +289,9 @@ export class TransPPOBClient {
       this.request("POST", `/webhook-endpoints/${encodeURIComponent(id)}/rotate-secret`, { idempotencyKey }),
     test: (id: string, idempotencyKey: string): Promise<{ data: WebhookTestEvent }> =>
       this.request("POST", `/webhook-endpoints/${encodeURIComponent(id)}/test`, { idempotencyKey }),
+    /** Kirim ulang semua kiriman yang gagal permanen (baku 7 hari terakhir). Ulangi selama `has_more` true. */
+    resendFailed: (id: string, input?: { since?: string }): Promise<{ data: { queued: number; has_more: boolean } }> =>
+      this.request("POST", `/webhook-endpoints/${encodeURIComponent(id)}/resend-failed`, { body: input ?? {} }),
   };
 
   readonly webhookDeliveries = {
@@ -277,6 +299,13 @@ export class TransPPOBClient {
     listAttempts: (id: string): Promise<{ data: WebhookAttempt[] }> => this.request("GET", `/webhook-deliveries/${encodeURIComponent(id)}/attempts`),
     resend: (id: string): Promise<{ data: { id: string; status: "pending" } }> => this.request("POST", `/webhook-deliveries/${encodeURIComponent(id)}/resend`),
   };
+}
+
+/** Header Retry-After dalam detik; bentuk tanggal ikut dihitung. */
+function retryAfter(value: string | null): number | undefined {
+  if (!value) return undefined;
+  const seconds = /^\d+$/.test(value.trim()) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1000);
+  return Number.isFinite(seconds) ? Math.max(0, seconds) : undefined;
 }
 
 function isApiErrorBody(v: unknown): v is ApiErrorBody {
