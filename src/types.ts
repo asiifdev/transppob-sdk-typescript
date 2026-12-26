@@ -596,6 +596,7 @@ export type WebhookEventType =
   | "transaction.pending_verification"
   | "transaction.reversed"
   | "complaint.updated"
+  | "topup.credited"
   | "catalog.changed";
 
 export type WebhookEndpointStatus = "active" | "disabled";
@@ -694,6 +695,29 @@ export type ComplaintEvent = {
   created_at: string;
   environment: "sandbox" | "live";
   data: { data: Complaint };
+};
+
+/** Isi event `topup.credited`: sebagian isian `Topup`. */
+export type TopupCreditedData = {
+  id: string;
+  status: "credited";
+  method: TopupMethod;
+  bank: TopupBank | null;
+  amount_requested: Money;
+  unique_code: number;
+  amount_payable: Money;
+  fee: Money;
+  amount_credited: Money;
+  created_at: string;
+  credited_at: string;
+};
+
+export type TopupEvent = {
+  id: string;
+  type: "topup.credited";
+  created_at: string;
+  environment: "sandbox" | "live";
+  data: TopupCreditedData;
 };
 
 /** Isi event `catalog.changed` yang dikirim ke endpoint webhook Anda. */

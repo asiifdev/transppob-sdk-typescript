@@ -90,6 +90,8 @@ export type {
   WebhookTestEvent,
   Complaint,
   ComplaintEvent,
+  TopupCreditedData,
+  TopupEvent,
   ComplaintItemResult,
   ComplaintReason,
   ComplaintStatus,
