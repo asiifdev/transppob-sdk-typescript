@@ -77,6 +77,7 @@ export type OfferType =
   | "tv_package"
   | "service"
   | "validity_extension"
+  | "other"
   | (string & {});
 
 export type OfferBrand = { slug: string; name: string; kind: string };
@@ -187,6 +188,8 @@ export type Offer = {
   price: Money;
   available: boolean;
   reason?: string | null;
+  /** JSON Schema untuk `customer_inputs` penawaran ini. */
+  input_schema?: Record<string, unknown>;
   nominal?: OfferNominalSpec;
   data_pack?: OfferDataPackSpec;
   voice_sms?: OfferVoiceSMSSpec;
@@ -426,6 +429,8 @@ export type Transaction = {
   result?: Record<string, unknown> | null;
   failure?: Failure | null;
   version?: number;
+  /** Hanya pada jawaban pembuatan transaksi. */
+  warnings?: { code: string; message: string }[];
   created_at: string;
   updated_at?: string;
 };
@@ -556,16 +561,33 @@ export type Topup = {
   id: string;
   status: TopupStatus;
   method: TopupMethod;
-  amount_requested: number;
+  bank?: TopupBank | null;
+  amount_requested: Money;
   unique_code: number;
-  amount_payable: number;
-  fee: number;
-  amount_credited: number;
+  /** Jumlah yang harus dibayar persis: nominal ditambah kode unik. */
+  amount_payable: Money;
+  fee: Money;
+  amount_credited: Money;
+  /** Isi QRIS; hanya untuk `qris_dynamic` di Live. */
+  qr_payload?: string | null;
+  /** Rekening tujuan; hanya untuk `bank_transfer`. */
+  pay_to?: { bank?: string; account_number?: string; account_name?: string } | null;
   expires_at: string;
+  credited_at?: string | null;
   created_at: string;
-  qr_payload?: string;
-  pay_to?: Record<string, unknown>;
+  breakdown: TopupBreakdown;
+  display: TopupDisplay;
 };
+
+export type TopupBreakdown = {
+  lines: { label: string; amount: Money }[];
+  unique_code_note: string | null;
+  pay_before: string | null;
+  instructions: string;
+};
+
+/** Teks siap tampil (angka sudah berformat rupiah). */
+export type TopupDisplay = { lines: { label: string; value: string }[]; notes: string[]; text: string };
 
 export type WebhookEventType =
   | "transaction.processing"

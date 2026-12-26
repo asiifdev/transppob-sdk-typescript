@@ -132,6 +132,8 @@ const { data: topup } = await client.topups.create(
   { amount: 1_000_000, method: "bank_transfer", bank: "bca" },
   "TOPUP-2026-12-14-01", // idempotencyKey: simpan, pakai lagi saat mengulang
 );
+// Semua nominal berbentuk { amount, currency }; bayar persis sebesar amount_payable.
+console.log(topup.amount_payable.amount, topup.pay_to?.account_number, topup.expires_at);
 // Belum ditransfer dan ingin batal: await client.topups.cancel(topup.id);
 ```
 
